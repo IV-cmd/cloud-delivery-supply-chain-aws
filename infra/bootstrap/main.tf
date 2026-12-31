@@ -20,8 +20,9 @@ provider "aws" {
   }
 }
 
+# GitHub puts owner and repo ids in the OIDC subject, so a renamed or re-created repo can't match.
 variable "github_repo" {
-  default = "IV-cmd/cloud-delivery-supply-chain-aws"
+  default = "IV-cmd@205411834/cloud-delivery-supply-chain-aws@1519768394"
 }
 
 variable "budget_email" {

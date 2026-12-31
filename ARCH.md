@@ -34,7 +34,7 @@
 
 ## Boundaries
 - Input validated at: HTTP handlers (method), env parsing at startup (bad `PORT` exits non-zero), Terraform variables (`validation` blocks), the admission controller (signature check).
-- AWS trust boundary: the OIDC role trusts only `repo:IV-cmd/cloud-delivery-supply-chain-aws:ref:refs/heads/main`.
+- AWS trust boundary: the OIDC role trusts only `repo:IV-cmd@205411834/cloud-delivery-supply-chain-aws@1519768394:ref:refs/heads/main` (GitHub's id-based subject).
 
 ## Resources (rough, while the cluster is up)
 | Part | Compute | Network | Cost/day |

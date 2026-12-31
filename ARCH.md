@@ -1,0 +1,61 @@
+# Architecture
+
+```
+ git push ──> GitHub Actions ──OIDC──> AWS (no stored keys)
+               test → build → Trivy → push to ECR by digest
+               → SBOM attest → Cosign keyless sign
+               → commit new digest to deploy/
+                                  │
+ EKS (eu-north-1)                 ▼
+   ArgoCD ── watches deploy/ in Git, syncs it
+   Kyverno ── admission: images in `prod` must carry this repo's signature
+   Argo Rollouts ── canary 20% → health analysis → 100%, or abort to stable
+   app (Go) ── /healthz, /version
+```
+
+## Components
+- **app/**: tiny Go HTTP service. Owns `/healthz` (200 when healthy, 500 when started with `FAIL_HEALTH=1`, used to prove rollback) and `/version`. JSON logs with a request ID. Graceful shutdown on SIGTERM so rollouts don't drop requests.
+- **infra/bootstrap/**: one-time Terraform with local state. Creates the S3 state bucket, the GitHub OIDC provider, the CI role scoped to this repo's `main` branch, and the ECR repository (immutable tags, scan on push).
+- **infra/cluster/**: Terraform with S3 state. VPC, EKS, one managed node group, and Helm releases for ArgoCD, Kyverno and Argo Rollouts. Destroyed after every work session.
+- **deploy/**: plain Kubernetes YAML with kustomize. ArgoCD Application, the Rollout, Service, AnalysisTemplate and the Kyverno policy. The image is pinned by digest, never by tag.
+- **.github/workflows/**: `ci.yml` (gate on every push; release on `main`) and `infra.yml` (manual plan, apply or destroy).
+- **scripts/**: `check.sh` (single gate), `slo.sh` (computes the SLIs from the GitHub API).
+
+## Data model / state
+- Terraform state: S3 bucket with native lock file (`use_lockfile`), no DynamoDB table.
+- Desired cluster state: Git (`deploy/`). The cluster is disposable; Git and ECR survive.
+- Image identity: ECR digest. Signature and SBOM attestation live next to the image in ECR as OCI artifacts.
+- Pipeline history (for SLIs): GitHub Actions run records, read through the API.
+
+## Interfaces
+- HTTP: `GET /healthz` → 200 `ok` | 500; `GET /version` → `{"version":"<git sha>"}`.
+- Config: env `PORT` (default 8080), `VERSION`, `FAIL_HEALTH`.
+- Signing identity Kyverno trusts: issuer `https://token.actions.githubusercontent.com`, subject `https://github.com/IV-cmd/cloud-delivery-pipeline/.github/workflows/ci.yml@refs/heads/main`.
+
+## Boundaries
+- Input validated at: HTTP handlers (method), env parsing at startup (bad `PORT` exits non-zero), Terraform variables (`validation` blocks), the admission controller (signature check).
+- AWS trust boundary: the OIDC role trusts only `repo:IV-cmd/cloud-delivery-pipeline:ref:refs/heads/main`.
+
+## Resources (rough, while the cluster is up)
+| Part | Compute | Network | Cost/day |
+|---|---|---|---|
+| EKS control plane | managed | private API endpoint off, public on | ~$2.40 |
+| 2 × c7i-flex.large (2 vCPU, 4 GiB) | ArgoCD, Kyverno, Rollouts, app | public subnets, no NAT | ~$4–5 |
+| ECR, S3 state | small storage | pulls in-region | cents |
+Components talk through the Kubernetes API (sync) and Git/ECR polling (ArgoCD pulls every 3 min).
+
+## Decisions
+| Choice | Alternatives | Reason |
+|---|---|---|
+| EKS 1.37, managed node group, AL2023 | Auto Mode, Fargate | Free plan allows only free-tier instance types; a node group pins them. Auto Mode picks types itself and adds a fee. Fargate can't run DaemonSets. |
+| Nodes in public subnets, no NAT gateway | private subnets + NAT | NAT is ~$1.10/day plus data. Nodes accept no inbound from the internet (security group); trade-off written in README. |
+| Self-installed ArgoCD via Helm | EKS managed Argo CD capability | Extra fee, and installing it ourselves is the part worth learning. |
+| Cosign keyless (GitHub OIDC → Fulcio) | key pair in Secrets | No private key to leak or rotate; the identity is the workflow. |
+| ECR | GHCR | Project is about AWS; ECR keeps pulls in-region. Cost: Kyverno needs ECR read credentials. |
+| Argo Rollouts canary + web analysis | ArgoCD alone | ArgoCD syncs; it doesn't judge health or roll back on its own. |
+| Community Terraform modules (vpc, eks) | hand-written resources | 200-line milestones; modules are well-reviewed. |
+
+## Risks
+1. Kyverno must read signatures from private ECR. Plan: Pod Identity for the Kyverno admission controller with ECR read-only. If that fails, the admission check fails closed (good) but blocks every deploy.
+2. Free plan limits: an unsupported instance type or service quota stops `apply`. Checked: c7i-flex.large is free-tier eligible in eu-north-1.
+3. Cost if the cluster is left running. Mitigation: destroy at end of every session; budget alert in bootstrap.

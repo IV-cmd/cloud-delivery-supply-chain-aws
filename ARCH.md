@@ -30,11 +30,11 @@
 ## Interfaces
 - HTTP: `GET /healthz` → 200 `ok` | 500; `GET /version` → `{"version":"<git sha>"}`.
 - Config: env `PORT` (default 8080), `VERSION`, `FAIL_HEALTH`.
-- Signing identity Kyverno trusts: issuer `https://token.actions.githubusercontent.com`, subject `https://github.com/IV-cmd/cloud-delivery-pipeline/.github/workflows/ci.yml@refs/heads/main`.
+- Signing identity Kyverno trusts: issuer `https://token.actions.githubusercontent.com`, subject `https://github.com/IV-cmd/cloud-delivery-supply-chain-aws/.github/workflows/ci.yml@refs/heads/main`.
 
 ## Boundaries
 - Input validated at: HTTP handlers (method), env parsing at startup (bad `PORT` exits non-zero), Terraform variables (`validation` blocks), the admission controller (signature check).
-- AWS trust boundary: the OIDC role trusts only `repo:IV-cmd/cloud-delivery-pipeline:ref:refs/heads/main`.
+- AWS trust boundary: the OIDC role trusts only `repo:IV-cmd/cloud-delivery-supply-chain-aws:ref:refs/heads/main`.
 
 ## Resources (rough, while the cluster is up)
 | Part | Compute | Network | Cost/day |

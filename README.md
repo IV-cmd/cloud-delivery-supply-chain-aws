@@ -1,0 +1,5 @@
+# cloud-delivery-pipeline
+
+A small Go service and the pipeline that ships it to AWS EKS: Terraform, GitHub Actions, Trivy, Cosign, Kyverno, ArgoCD and Argo Rollouts. Work in progress; see [SPEC.md](SPEC.md) and [ARCH.md](ARCH.md).
+
+Run the checks: `./scripts/check.sh`

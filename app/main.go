@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -55,7 +56,7 @@ func (s *statusRecorder) WriteHeader(code int) {
 	s.ResponseWriter.WriteHeader(code)
 }
 
-// withRequestLog writes one JSON line per request and returns its id so a caller can quote it.
+// withRequestLog sets X-Request-Id and logs one JSON line per request.
 func withRequestLog(next http.Handler, log *slog.Logger) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, start := rand.Text(), time.Now()
@@ -69,13 +70,17 @@ func withRequestLog(next http.Handler, log *slog.Logger) http.Handler {
 
 // run serves until ctx is cancelled, then gives in-flight requests 10s to finish.
 func run(ctx context.Context, cfg config, log *slog.Logger) error {
-	srv := &http.Server{Addr: ":" + cfg.port, Handler: newHandler(cfg, log), ReadHeaderTimeout: 5 * time.Second}
+	l, err := net.Listen("tcp", ":"+cfg.port)
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{Handler: newHandler(cfg, log), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 	errc := make(chan error, 1)
-	go func() { errc <- srv.ListenAndServe() }()
-	log.Info("listening", "port", cfg.port, "version", cfg.version)
+	go func() { errc <- srv.Serve(l) }()
+	log.Info("listening", "addr", l.Addr().String(), "version", cfg.version)
 	select {
 	case err := <-errc:
-		return err // bind failure, never ErrServerClosed here
+		return err // accept failed; ErrServerClosed only comes after Shutdown
 	case <-ctx.Done():
 	}
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)

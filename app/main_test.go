@@ -28,7 +28,6 @@ func TestLoadConfig(t *testing.T) {
 
 func TestEndpoints(t *testing.T) {
 	healthy := newHandler(config{version: "abc123"}, quiet)
-	broken := newHandler(config{failHealth: true}, quiet)
 	for _, c := range []struct {
 		h            http.Handler
 		method, path string
@@ -36,7 +35,7 @@ func TestEndpoints(t *testing.T) {
 		body         string
 	}{
 		{healthy, "GET", "/healthz", 200, "ok"},
-		{broken, "GET", "/healthz", 500, "unhealthy"},
+		{newHandler(config{failHealth: true}, quiet), "GET", "/healthz", 500, "unhealthy"},
 		{healthy, "GET", "/version", 200, `{"version":"abc123"}`},
 		{healthy, "POST", "/healthz", 405, ""},
 		{healthy, "GET", "/nope", 404, ""},
@@ -52,18 +51,19 @@ func TestEndpoints(t *testing.T) {
 func TestRunShutsDownOnCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(100*time.Millisecond, cancel)
-	if err := run(ctx, config{port: "18080"}, quiet); err != nil {
+	if err := run(ctx, config{port: "0"}, quiet); err != nil {
 		t.Fatalf("clean shutdown returned %v", err)
 	}
 }
 
 func TestRunFailsWhenPortTaken(t *testing.T) {
-	l, err := net.Listen("tcp", ":18081")
+	l, err := net.Listen("tcp", ":0")
 	if err != nil {
-		t.Skip("port unavailable for test")
+		t.Fatal(err)
 	}
 	defer l.Close()
-	if run(context.Background(), config{port: "18081"}, quiet) == nil {
+	_, port, _ := net.SplitHostPort(l.Addr().String())
+	if run(context.Background(), config{port: port}, quiet) == nil {
 		t.Fatal("expected bind error")
 	}
 }

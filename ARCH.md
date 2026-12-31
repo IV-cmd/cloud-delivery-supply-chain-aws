@@ -15,7 +15,7 @@
 
 ## Components
 - **app/**: tiny Go HTTP service. Owns `/healthz` (200 when healthy, 500 when started with `FAIL_HEALTH=1`, used to prove rollback) and `/version`. JSON logs with a request ID. Graceful shutdown on SIGTERM so rollouts don't drop requests.
-- **infra/bootstrap/**: one-time Terraform with local state. Creates the S3 state bucket, the GitHub OIDC provider, the CI role scoped to this repo's `main` branch, and the ECR repository (immutable tags, scan on push).
+- **infra/bootstrap/**: one-time Terraform; local state on the first apply, then moved into the bucket it creates. Creates the S3 state bucket, the GitHub OIDC provider, the CI role scoped to this repo's `main` branch, and the ECR repository (immutable tags, scan on push).
 - **infra/cluster/**: Terraform with S3 state. VPC, EKS, one managed node group, and Helm releases for ArgoCD, Kyverno and Argo Rollouts. Destroyed after every work session.
 - **deploy/**: plain Kubernetes YAML with kustomize. ArgoCD Application, the Rollout, Service, AnalysisTemplate and the Kyverno policy. The image is pinned by digest, never by tag.
 - **.github/workflows/**: `ci.yml` (gate on every push; release on `main`) and `infra.yml` (manual plan, apply or destroy).

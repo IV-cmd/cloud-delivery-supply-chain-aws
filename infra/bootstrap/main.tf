@@ -2,7 +2,7 @@
 # the role GitHub Actions assumes, and a budget alarm. First apply runs with
 # local state, then the state is moved into the bucket it created (see README).
 terraform {
-  required_version = ">= 1.10"
+  required_version = ">= 1.11" # S3 use_lockfile is GA from 1.11
   required_providers {
     aws = { source = "hashicorp/aws", version = "~> 6.0" }
   }

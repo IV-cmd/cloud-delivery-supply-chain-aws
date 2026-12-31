@@ -4,7 +4,7 @@ permissions:
   contents: read
 env:
   AWS_REGION: eu-north-1
-  AWS_ROLE_ARN: arn:aws:iam::452630323452:role/github-ci # account ids are not secret; it is in every image url anyway
+  AWS_ROLE_ARN: arn:aws:iam::452630323452:role/github-ci
 jobs:
   check:
     runs-on: ubuntu-24.04

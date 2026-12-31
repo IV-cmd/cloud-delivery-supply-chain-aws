@@ -12,5 +12,5 @@ cd infra/bootstrap
 printf 'terraform {\n  backend "local" {}\n}\n' > backend_override.tf   # gitignored
 terraform init && terraform apply -var budget_email=you@example.com
 bucket=$(terraform output -raw state_bucket)
-rm backend_override.tf && terraform init -migrate-state -backend-config=bucket=$bucket
+rm backend_override.tf && terraform init -migrate-state -backend-config=bucket=$bucket && rm terraform.tfstate*
 ```

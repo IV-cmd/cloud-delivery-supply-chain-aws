@@ -16,7 +16,7 @@ undo() { git pull -q --rebase && git revert --no-edit "$drill" >/dev/null && git
 trap undo EXIT # prod must end healthy whether the drill passes or fails
 start=$(date +%s)
 until [ "$(get '{.status.abort}')" = true ]; do
-  if [ $(( $(date +%s) - start )) -gt 600 ]; then echo "no abort within 10 minutes" >&2; exit 1; fi
+  if [ $(( $(date +%s) - start )) -gt 300 ]; then echo "no abort within 5 minutes, the SPEC target" >&2; exit 1; fi
   sleep 5
 done
 took=$(( $(date +%s) - start ))

@@ -12,7 +12,7 @@ spec:
     spec:
       containers:
         - name: app
-          image: 452630323452.dkr.ecr.eu-north-1.amazonaws.com/delivery-app@sha256:dc57d59319a801b353c82df50a149b2281ac0d0b974b2c7c2f6cb48dec8fd34c
+          image: 452630323452.dkr.ecr.eu-north-1.amazonaws.com/delivery-app@sha256:df91bf7ef53064e25a49b4059dca5526e325d89e354aa5787bd9e9b01bd47100
           ports: [{ containerPort: 8080 }]
           readinessProbe:
             httpGet: { path: /healthz, port: 8080 }

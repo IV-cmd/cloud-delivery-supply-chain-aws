@@ -1,0 +1,31 @@
+# Every pod image in prod must be signed keyless by ci.yml on main; anything else is denied at admission.
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata:
+  name: verify-images
+spec:
+  validationActions: [Deny]
+  failurePolicy: Fail # if Kyverno is down, prod gets no new pods rather than unchecked ones
+  matchConstraints:
+    namespaceSelector:
+      matchLabels: { kubernetes.io/metadata.name: prod }
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  matchImageReferences:
+    - glob: "*"
+  validationConfigurations: { verifyDigest: true }
+  credentials: { providers: [amazon] }
+  attestors:
+    - name: ci
+      cosign:
+        keyless:
+          identities:
+            - issuer: https://token.actions.githubusercontent.com
+              subject: https://github.com/IV-cmd/cloud-delivery-supply-chain-aws/.github/workflows/ci.yml@refs/heads/main
+        ctlog: { url: https://rekor.sigstore.dev }
+  validations:
+    - expression: (images.?containers.orValue([]) + images.?initContainers.orValue([])).all(i, verifyImageSignatures(i, [attestors.ci]) > 0)
+      message: prod images must be signed by ci.yml on main

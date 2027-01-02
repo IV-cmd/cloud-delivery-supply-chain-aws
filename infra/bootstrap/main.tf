@@ -103,7 +103,7 @@ resource "aws_iam_role_policy" "push" {
 
 # EKS roles live here, not in the cluster stack, so github-infra needs no IAM write access at all.
 data "aws_iam_policy_document" "assume" {
-  for_each = { cluster = "eks.amazonaws.com", node = "ec2.amazonaws.com" }
+  for_each = { cluster = "eks.amazonaws.com", node = "ec2.amazonaws.com", kyverno = "pods.eks.amazonaws.com" }
   statement {
     actions = ["sts:AssumeRole", "sts:TagSession"]
     principals {
@@ -134,6 +134,28 @@ resource "aws_iam_role_policy_attachment" "node" {
   policy_arn = "arn:aws:iam::aws:policy/${each.key}"
 }
 
+# Kyverno's admission controller reads signatures from ECR through EKS Pod Identity.
+resource "aws_iam_role" "kyverno" {
+  name               = "eks-delivery-kyverno"
+  assume_role_policy = data.aws_iam_policy_document.assume["kyverno"].json
+}
+
+data "aws_iam_policy_document" "kyverno" {
+  statement {
+    actions   = ["ecr:GetAuthorizationToken"]
+    resources = ["*"]
+  }
+  statement {
+    actions   = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:DescribeImages", "ecr:ListImages"]
+    resources = [aws_ecr_repository.app.arn]
+  }
+}
+
+resource "aws_iam_role_policy" "kyverno" {
+  role   = aws_iam_role.kyverno.id
+  policy = data.aws_iam_policy_document.kyverno.json
+}
+
 # Managed node groups need this account-wide role; create it here rather than from CI.
 resource "aws_iam_service_linked_role" "nodegroup" { aws_service_name = "eks-nodegroup.amazonaws.com" }
 
@@ -158,7 +180,7 @@ data "aws_iam_policy_document" "infra" {
     condition {
       test     = "StringEquals"
       variable = "iam:PassedToService"
-      values   = ["eks.amazonaws.com"]
+      values   = ["eks.amazonaws.com", "pods.eks.amazonaws.com"]
     }
   }
   statement {

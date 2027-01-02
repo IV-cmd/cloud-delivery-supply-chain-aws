@@ -34,6 +34,7 @@ jobs:
           kubectl wait --for=condition=Ready nodes --all --timeout=5m
           kubectl get nodes -o wide
           kubectl apply -f deploy/argocd.yaml
+          kubectl apply -f deploy/verify-images.yaml
           signed=$(grep -oE '[^ ]+delivery-app@sha256:[0-9a-f]+' deploy/app/deployment.yaml)
           kubectl -n prod run signed-check --image="$signed" --dry-run=server # the released digest is admitted
           if kubectl -n prod run unsigned-check --dry-run=server \

@@ -103,3 +103,27 @@ resource "helm_release" "argocd" {
   create_namespace = true
   depends_on       = [aws_eks_node_group.main] # on destroy, uninstall while nodes still run
 }
+
+# Pod Identity gives Kyverno the ECR read role from bootstrap; it must exist before Kyverno's pods start.
+resource "aws_eks_addon" "pod_identity" {
+  cluster_name = aws_eks_cluster.main.name
+  addon_name   = "eks-pod-identity-agent"
+  depends_on   = [aws_eks_node_group.main]
+}
+
+resource "aws_eks_pod_identity_association" "kyverno" {
+  cluster_name    = aws_eks_cluster.main.name
+  namespace       = "kyverno"
+  service_account = "kyverno-admission-controller"
+  role_arn        = "arn:aws:iam::452630323452:role/eks-delivery-kyverno"
+}
+
+resource "helm_release" "kyverno" {
+  name             = "kyverno"
+  repository       = "oci://ghcr.io/kyverno/charts"
+  chart            = "kyverno"
+  version          = "3.10.0"
+  namespace        = "kyverno"
+  create_namespace = true
+  depends_on       = [aws_eks_addon.pod_identity, aws_eks_pod_identity_association.kyverno]
+}

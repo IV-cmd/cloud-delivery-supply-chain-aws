@@ -46,7 +46,7 @@ jobs:
             --image=452630323452.dkr.ecr.eu-north-1.amazonaws.com/delivery-app@sha256:7c7b7c3ac8156fa9d4f7357db984749be6b332a5d17ead3b38023953a0ced0a5; then
             echo 'unsigned M4 image was admitted'; exit 1 # plain ! is ignored by bash -e
           fi
-          running() { kubectl -n prod get pods -l app=delivery-app -o jsonpath='{.items[*].spec.containers[0].image}' | tr ' ' '\n' | sort -u; }
+          running() { kubectl -n prod get pods -l app=delivery-app --field-selector=status.phase=Running -o jsonpath='{.items[*].spec.containers[0].image}' | tr ' ' '\n' | sort -u; }
           for i in $(seq 30); do # ArgoCD polls Git every 3 minutes; re-read main, a release may land meanwhile
             git fetch -q origin main
             want=$(git show FETCH_HEAD:deploy/app/rollout.yaml | grep -oE '[^ ]+delivery-app@sha256:[0-9a-f]+') # what Git says prod runs

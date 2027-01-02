@@ -1,0 +1,69 @@
+# EKS cluster on public subnets with no NAT gateway (saves ~$32/month), two free-tier nodes.
+terraform {
+  required_version = ">= 1.11"
+  required_providers { aws = { source = "hashicorp/aws", version = "~> 6.0" } }
+  backend "s3" {
+    bucket       = "tfstate-452630323452-eu-north-1"
+    key          = "cluster.tfstate"
+    region       = "eu-north-1"
+    use_lockfile = true
+  }
+}
+
+provider "aws" {
+  region = "eu-north-1"
+  default_tags { tags = { project = "cloud-delivery-supply-chain-aws" } }
+}
+
+locals {
+  name = "delivery"
+  azs  = ["eu-north-1a", "eu-north-1b"] # EKS needs subnets in at least two zones
+}
+
+resource "aws_vpc" "main" {
+  cidr_block           = "10.0.0.0/16"
+  enable_dns_hostnames = true # nodes must resolve the cluster endpoint
+}
+
+resource "aws_internet_gateway" "main" { vpc_id = aws_vpc.main.id }
+
+resource "aws_subnet" "public" {
+  count                   = length(local.azs)
+  vpc_id                  = aws_vpc.main.id
+  availability_zone       = local.azs[count.index]
+  cidr_block              = cidrsubnet(aws_vpc.main.cidr_block, 4, count.index)
+  map_public_ip_on_launch = true # without NAT, nodes reach ECR and the API through their own public IP
+  tags                    = { "kubernetes.io/role/elb" = "1" }
+}
+
+# Subnets with no explicit route table use the VPC's main one.
+resource "aws_route" "internet" {
+  route_table_id         = aws_vpc.main.main_route_table_id
+  destination_cidr_block = "0.0.0.0/0"
+  gateway_id             = aws_internet_gateway.main.id
+}
+
+resource "aws_eks_cluster" "main" {
+  name     = local.name
+  version  = "1.37"
+  role_arn = "arn:aws:iam::452630323452:role/eks-delivery-cluster" # roles live in bootstrap
+  vpc_config { subnet_ids = aws_subnet.public[*].id }
+  access_config {
+    authentication_mode                         = "API"
+    bootstrap_cluster_creator_admin_permissions = true # the CI infra role
+  }
+}
+
+resource "aws_eks_node_group" "main" {
+  cluster_name   = aws_eks_cluster.main.name
+  node_role_arn  = "arn:aws:iam::452630323452:role/eks-delivery-node"
+  subnet_ids     = aws_subnet.public[*].id
+  ami_type       = "AL2023_x86_64_STANDARD"
+  instance_types = ["c7i-flex.large"] # free-tier eligible on this plan
+  scaling_config {
+    desired_size = 2
+    min_size     = 1
+    max_size     = 2
+  }
+  depends_on = [aws_route.internet] # on destroy, nodes go before the route and gateway
+}

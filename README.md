@@ -1,6 +1,207 @@
 # Cloud Delivery Pipeline with Supply-Chain Security (AWS)
 
-A small Go service and the pipeline that ships it to AWS EKS: Terraform, GitHub Actions, Trivy, Cosign, Kyverno, ArgoCD and Argo Rollouts. Work in progress; see [SPEC.md](SPEC.md) and [ARCH.md](ARCH.md). Run the checks with `./scripts/check.sh`.
+[![ci](https://github.com/IV-cmd/cloud-delivery-supply-chain-aws/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/IV-cmd/cloud-delivery-supply-chain-aws/actions/workflows/ci.yml)
+
+A small Go service and the pipeline that ships it to AWS EKS. Every image is scanned, gets an SBOM, and is signed in CI. The cluster refuses anything CI didn't sign. ArgoCD deploys from Git, and Argo Rollouts releases each version as a canary that aborts itself if `/healthz` fails.
+
+Built with Terraform, GitHub Actions, Trivy, Cosign, Kyverno, ArgoCD and Argo Rollouts. The design notes are in [SPEC.md](SPEC.md), [ARCH.md](ARCH.md) and [docs/CORE.md](docs/CORE.md).
+
+## At a glance
+
+All measured on 2 Jan 2027 from GitHub run history, ECR and the live cluster, not estimated.
+
+| | |
+|---|---|
+| Push to signed image in ECR | **2.1 min** median, 4.0 min worst, over 38 releases (target under 10) |
+| Broken release to automatic abort | **165 to 226 s** in 3 live drills (target under 300), stable Service still `ok` after each |
+| Images in `prod` that CI didn't sign | **0**: Kyverno denies them at admission, fail closed |
+| Canary analyses on the cluster | **5 of 5** on the cluster promoted after 3 good `/healthz` checks each |
+| Final image | **3.8 MB** compressed in ECR, distroless, non-root, read-only root filesystem |
+| Throughput of one instance (local) | **~44k req/s** at 50 clients, p99 5.1 ms ([details](#load-test)) |
+| Long-lived AWS keys in CI | **0**: GitHub OIDC only, one role per workflow |
+| Go test coverage | **77.3%** of statements, run with `-race` |
+| Code | 172 lines of Go, 374 of Terraform, 149 of workflows, 121 of Kubernetes YAML, 66 of bash |
+
+## Architecture
+
+```mermaid
+flowchart TD
+    dev([git push]) --> ci
+    subgraph gha["GitHub Actions"]
+        ci["ci.yml<br/>gate, build, smoke test"] --> trivy["Trivy<br/>SBOM + CVE gate"]
+        trivy --> cosign["Cosign keyless<br/>sign + attest SBOM"]
+        infra["infra.yml<br/>plan / apply / destroy"]
+    end
+    subgraph aws["AWS eu-north-1"]
+        ecr[("ECR<br/>immutable tags")]
+        s3[("S3 state")]
+        subgraph eks["EKS 1.37, 2 nodes"]
+            argocd["ArgoCD"]
+            kyv["Kyverno<br/>verify-images"]
+            ro["Argo Rollouts<br/>canary + analysis"]
+            app["delivery-app pods"]
+        end
+    end
+    git[("deploy/app on main")]
+    ci -- "OIDC: github-ci" --> ecr
+    cosign --> ecr
+    cosign -- "commit new digest" --> git
+    infra -- "OIDC: github-infra" --> s3
+    infra -- terraform --> eks
+    argocd -- "polls" --> git
+    argocd --> ro --> app
+    kyv -- "checks signature" --> ecr
+    kyv -. "admits or denies" .-> app
+```
+
+- **No NAT gateway.** The nodes sit in public subnets with public IPs, which saves about $32 a month. Pods get no inbound traffic, because both Services are ClusterIP.
+- **CI never talks to the cluster.** It writes a digest into Git, and ArgoCD pulls it. The `github-ci` role can push to one ECR repo and nothing else.
+- **Roles live in a separate bootstrap stack**, so the role that applies the cluster can't create IAM roles.
+
+## How a release ships
+
+```mermaid
+sequenceDiagram
+    participant Dev as git push
+    participant CI as ci.yml
+    participant ECR
+    participant Git as main
+    participant Argo as ArgoCD
+    participant K as Kyverno
+    participant R as Rollouts
+    Dev->>CI: check.sh (fmt, vet, race tests, terraform validate, workflow lint)
+    CI->>CI: docker build, smoke test /healthz, Trivy SBOM + CVE gate
+    CI->>ECR: push, then sign and attest the digest (keyless, OIDC)
+    CI->>ECR: cosign verify + verify-attestation
+    CI->>Git: commit "deploy: sha7" (the new digest in rollout.yaml)
+    Argo->>Git: poll, within about 3 min
+    Argo->>R: apply the new Rollout spec
+    R->>K: create the canary pod
+    K->>ECR: is it signed by ci.yml on main?
+    K-->>R: admitted
+    R->>R: canary Ready, then /healthz x3, 10 s apart
+    R-->>Argo: promoted, old pods scaled down
+```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/release-steps-dark.svg">
+  <img alt="Bar chart of one release's step times: check.sh 30 s, docker build 27 s, ECR push 21 s, Trivy 21 s, setup 17 s, cosign sign 8 s, verify 6 s, deploy commit 1 s" src="docs/img/release-steps-light.svg">
+</picture>
+
+## Canary and rollback
+
+```mermaid
+stateDiagram-v2
+    [*] --> Healthy
+    Healthy --> Canary: new digest synced
+    Canary --> Aborted: not Ready within 60 s
+    Canary --> Analysing: canary pod Ready
+    Analysing --> Aborted: 2 failed checks in a row
+    Analysing --> Healthy: 3 good checks, promoted
+    Aborted --> Healthy: Git reverted, stable never stopped serving
+```
+
+One canary pod runs beside the two stable pods, and users only ever reach the stable Service. A release whose pods never get Ready is aborted by the progress deadline. One that gets Ready but then fails `/healthz` is aborted by the analysis.
+
+`scripts/rollback_drill.sh` tests this for real: it pushes a release that answers `/healthz` with 500, waits for the abort, checks that the stable Service still answers `ok`, and reverts its own commit.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/rollback-dark.svg">
+  <img alt="Bar chart of three rollback drills: 196 s, 165 s and 226 s from push to abort, all under the 300 s target" src="docs/img/rollback-light.svg">
+</picture>
+
+The time includes ArgoCD noticing the commit (it polls about every 3 minutes), which is why it varies.
+
+Every analysis the cluster has run, read from the live cluster:
+
+![AnalysisRuns: five successful, each with measurements ok,ok,ok](docs/img/term-canary.png)
+
+## Supply-chain check, live
+
+Kyverno checks every pod in `prod`, including init and ephemeral containers. An image passes only if it has a keyless Cosign signature whose certificate says `ci.yml` on `main` of this repo. CI signs only after the Trivy gate passes, so "signed" also means "scanned". Both checks below are server-side dry runs, so nothing is created:
+
+![kubectl dry runs: an unsigned image is denied by Kyverno, the CI-signed digest is admitted](docs/img/term-admission.png)
+
+## Running on EKS
+
+![kubectl: two Ready nodes, Rollout 2/2, two Running pods, /version returns the release commit, /healthz ok, ArgoCD Synced and Healthy](docs/img/term-cluster.png)
+
+`/version` answers with the commit that built the running image, `3e129b2` here, so you can check what's live against Git.
+
+## Numbers
+
+### Build time
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/build-time-dark.svg">
+  <img alt="Line chart of build time for 38 releases: under 1 minute before the image job existed, then between 1.3 and 4.0 minutes" src="docs/img/build-time-light.svg">
+</picture>
+
+### SLOs
+
+| SLI | Target | Measured |
+|---|---|---|
+| Build time, P95 of successful `main` runs | under 10 min | 3.6 min over 38 runs |
+| Deploy success, `main` runs that passed | 99% | 38/42 (90%), a miss; see [docs/slo.md](docs/slo.md) |
+| Provisioning success, `infra apply` runs | 99% | 6/7 |
+| Rollback time, push to abort | under 5 min | 196 s, 165 s, 226 s |
+| Images scanned and signed | 100% | enforced at admission |
+
+Deploy success misses its target, and I've left it that way on purpose: the 4 failures are real failed runs on `main`, among them a commit I pushed with half its files. [docs/slo.md](docs/slo.md) explains each number and how it's measured. `./scripts/slo.sh` reprints them from run history.
+
+### Load test
+
+`hey` against `GET /version`, 15 s at each level. The client and the server ran on the same 4-vCPU dev machine with no network in between, so read this as a ceiling for the code, not as a number for the cluster. No request failed at any level, and the process used 18 MB of RAM after the run.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/load-dark.svg">
+  <img alt="Two charts: throughput peaks at about 44 thousand requests per second at 50 clients; p99 latency rises from 0.4 ms at 1 client to 19.9 ms at 200" src="docs/img/load-light.svg">
+</picture>
+
+| Clients | Requests/s | p50 | p95 | p99 | Errors |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 4,237 | 0.2 ms | 0.3 ms | 0.4 ms | 0 |
+| 10 | 33,927 | 0.2 ms | 0.7 ms | 1.3 ms | 0 |
+| 50 | 44,160 | 0.9 ms | 3.0 ms | 5.1 ms | 0 |
+| 100 | 38,587 | 2.0 ms | 7.1 ms | 10.9 ms | 0 |
+| 200 | 39,708 | 4.0 ms | 13.4 ms | 19.9 ms | 0 |
+
+Past 50 clients, throughput stops growing and only the latency rises: at that point the load generator and the server are fighting over the same 4 cores.
+
+### Other numbers
+
+| | |
+|---|---|
+| ECR artifacts | 32 release images and 66 Sigstore bundles (signatures and SBOM attestations) stored next to them |
+| `infra apply` on a running cluster | 0.9 to 4.7 min over 6 successful runs |
+| Terraform | 22 resources and data sources in bootstrap, 14 in the cluster stack |
+| Pinned dependencies | every GitHub Action by commit SHA, and the Go, distroless and Trivy images by digest |
+
+## Stack
+
+| Part | Tool | Version |
+|---|---|---|
+| Service | Go, standard library only | 1.27 |
+| Image | distroless `static-debian13:nonroot` | pinned by digest |
+| Infra | Terraform (AWS provider 6, Helm provider 3), S3 state with a lock file | 1.11+ |
+| Cluster | EKS, managed node group, 2 × c7i-flex.large | 1.37 |
+| Scan and SBOM | Trivy, SPDX JSON | pinned by digest |
+| Signing | Cosign keyless (Sigstore) | 3.1.7 |
+| Admission | Kyverno `ImageValidatingPolicy`, 2 replicas, fail closed | 1.20 |
+| GitOps | ArgoCD | 3.6.7 |
+| Progressive delivery | Argo Rollouts | 1.11.0 |
+
+## Repo layout
+
+```
+app/                  Go service: /healthz, /version, JSON logs, graceful shutdown
+infra/bootstrap/      once per account: state bucket, ECR, OIDC, IAM roles, budget
+infra/cluster/        per session: VPC, EKS, nodes, ArgoCD, Kyverno, Rollouts
+deploy/               Kyverno policy and the ArgoCD app
+deploy/app/           what ArgoCD syncs: Rollout, Services, AnalysisTemplate
+scripts/              check.sh (the gate), scan.sh, slo.sh, rollback_drill.sh
+.github/workflows/    ci.yml (every push), infra.yml (by hand)
+```
 
 ## Bootstrap (once per AWS account)
 
@@ -21,11 +222,11 @@ If the account already has `AWSServiceRoleForAmazonEKSNodegroup` (any earlier EK
 ## Cluster
 
 Run the `infra` workflow by hand (Actions → infra → Run workflow) with `plan`, `apply` or `destroy`.
-Apply also installs ArgoCD and Kyverno, applies the image policy and then the ArgoCD app, and ends with checks:
+Apply also installs ArgoCD, Kyverno and Argo Rollouts, applies the image policy and then the ArgoCD app, and ends with these checks:
 
 - both nodes are `Ready` and the app is `Healthy` in ArgoCD
 - the released digest is admitted to `prod` and an unsigned image is denied (server-side dry runs, nothing is created)
-- `prod` serves the release named by the newest `deploy:` commit
+- every running pod runs the digest `main` names, and the app answers `/version`
 
 Releases need no manual step: every push to `main` that passes CI commits its digest to `deploy/app/`, and ArgoCD rolls it out within about 3 minutes.
 
@@ -37,6 +238,9 @@ aws eks update-kubeconfig --name delivery --region eu-north-1
 
 Destroy the cluster before ever destroying bootstrap: the cluster uses roles from bootstrap, and the node group role can't be deleted while a node group uses it.
 
-## SLOs
+## What it doesn't do (yet)
 
-Targets, how each is measured and the latest numbers are in [docs/slo.md](docs/slo.md). `./scripts/slo.sh` reprints them from run history, and `./scripts/rollback_drill.sh` re-measures rollback time against the live cluster.
+- No request metrics: the canary is judged on `/healthz` only, not on latency or error rate, and nothing pages anyone when an SLI drifts.
+- One environment (`prod`). There is no staging cluster and no promotion between environments.
+- Public subnets instead of private subnets with NAT: a cost choice that a real company would likely make the other way.
+- The load test above is local. I haven't load-tested the cluster yet.

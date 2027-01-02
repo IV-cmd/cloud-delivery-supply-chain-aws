@@ -62,6 +62,9 @@ Components talk through the Kubernetes API (sync) and Git/ECR polling (ArgoCD pu
 | `ImageValidatingPolicy` on every image in `prod`, `failurePolicy: Fail`, 2 replicas | Audit mode, match only our repo | Fail closed: an unverified image never runs; two replicas so one pod down doesn't block rollbacks. |
 | Kyverno's ECR role trusted by `pods.eks.amazonaws.com` without a cluster condition | `aws:SourceArn` pinned to the cluster | Fits the line budget; only associations in this account can use it, and there is one cluster. |
 | Argo Rollouts canary + web analysis | ArgoCD alone | ArgoCD syncs; it doesn't judge health or roll back on its own. |
+| Canary aborted by `progressDeadlineAbort` (60 s) | background analysis from step 0 | The inline analysis only starts once the canary is Ready, and a broken release never is. A deadline covers that case in two lines. |
+| Release guard compares files outside `deploy/` since the release commit | matching `deploy:` in commit titles | Titles collided: my own `deploy: ...` commits and a drill commit made a real release skip its deploy. |
+| SLIs from GitHub run history (`scripts/slo.sh`) | Prometheus and Grafana | Build, deploy and provisioning are all CI runs already; nothing new to run or pay for. |
 | Hand-written VPC and EKS resources | community vpc/eks modules | Seven resources fit a 200-line milestone; the modules add dozens of resources and IAM that `github-infra` would then need to manage. |
 | EKS roles and the node group service-linked role in bootstrap | created by the cluster stack | The CI role keeps no IAM write, so a leaked token can't mint an admin role. |
 

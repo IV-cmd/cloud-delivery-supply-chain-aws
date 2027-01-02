@@ -36,3 +36,7 @@ aws eks update-kubeconfig --name delivery --region eu-north-1
 ```
 
 Destroy the cluster before ever destroying bootstrap: the cluster uses roles from bootstrap, and the node group role can't be deleted while a node group uses it.
+
+## SLOs
+
+Targets, how each is measured and the latest numbers are in [docs/slo.md](docs/slo.md). `./scripts/slo.sh` reprints them from run history, and `./scripts/rollback_drill.sh` re-measures rollback time against the live cluster.

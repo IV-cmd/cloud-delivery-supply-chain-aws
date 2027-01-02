@@ -146,7 +146,7 @@ data "aws_iam_policy_document" "infra" {
     resources = ["*"]
   }
   statement {
-    actions   = ["iam:GetRole"]
+    actions   = ["iam:GetRole", "iam:ListAttachedRolePolicies"] # EKS checks the node role with the caller's rights
     resources = ["arn:aws:iam::${data.aws_caller_identity.me.account_id}:role/eks-*"]
   }
   statement {

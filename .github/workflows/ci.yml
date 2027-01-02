@@ -83,7 +83,7 @@ jobs:
         run: |
           git fetch -q origin main # start from main: an earlier release may have moved it
           git checkout -q FETCH_HEAD
-          git log --format=%s "$GITHUB_SHA..FETCH_HEAD" | grep -qv '^deploy: ' && exit 0 # a re-run of an older release must not roll prod back
+          git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- . ':!deploy' || exit 0 # newer code is on main and has its own release; an old re-run must not roll prod back
           sed -i "s|image: .*delivery-app@sha256:.*|image: $REF|" deploy/app/rollout.yaml
           grep -q "$REF" deploy/app/rollout.yaml # fail loudly if the pattern stops matching
           git diff --quiet && exit 0 # a re-run of the same release changes nothing

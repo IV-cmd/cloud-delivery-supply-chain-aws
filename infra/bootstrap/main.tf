@@ -146,7 +146,7 @@ data "aws_iam_policy_document" "kyverno" {
     resources = ["*"]
   }
   statement {
-    actions   = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:DescribeImages", "ecr:ListImages"]
+    actions   = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"]
     resources = [aws_ecr_repository.app.arn]
   }
 }

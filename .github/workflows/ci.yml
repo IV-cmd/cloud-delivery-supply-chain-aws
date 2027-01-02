@@ -28,6 +28,10 @@ jobs:
     env:
       IMAGE: 452630323452.dkr.ecr.eu-north-1.amazonaws.com/delivery-app:${{ github.sha }}
       RELEASE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      # the only signer Kyverno will trust: this workflow on main
+      IDENTITY: >-
+        --certificate-oidc-issuer https://token.actions.githubusercontent.com
+        --certificate-identity https://github.com/${{ github.repository }}/.github/workflows/ci.yml@refs/heads/main
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: docker build --build-arg VERSION="$GITHUB_SHA" -t "$IMAGE" .
@@ -47,5 +51,16 @@ jobs:
           aws ecr get-login-password | docker login -u AWS --password-stdin "${IMAGE%%/*}"
           # tags are immutable, so a re-run keeps the image the first run pushed
           aws ecr describe-images --repository-name delivery-app --image-ids imageTag="$GITHUB_SHA" >/dev/null 2>&1 || docker push -q "$IMAGE"
-          aws ecr describe-images --repository-name delivery-app --image-ids imageTag="$GITHUB_SHA" \
-            --query 'imageDetails[0].imageDigest' --output text | tee -a "$GITHUB_STEP_SUMMARY"
+          digest=$(aws ecr describe-images --repository-name delivery-app --image-ids imageTag="$GITHUB_SHA" \
+            --query 'imageDetails[0].imageDigest' --output text)
+          echo "REF=${IMAGE%:*}@$digest" | tee -a "$GITHUB_ENV" "$GITHUB_STEP_SUMMARY"
+      - if: env.RELEASE == 'true'
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.7
+      - name: verify signature
+        if: env.RELEASE == 'true'
+        run: cosign verify $IDENTITY "$REF" >/dev/null
+      - name: verify SBOM attestation
+        if: ${{ !cancelled() && env.RELEASE == 'true' }}
+        run: cosign verify-attestation --type spdxjson $IDENTITY "$REF" >/dev/null

@@ -16,7 +16,7 @@
 ## Components
 - **app/**: tiny Go HTTP service. Owns `/healthz` (200 when healthy, 500 when started with `FAIL_HEALTH=1`, used to prove rollback) and `/version`. JSON logs with a request ID. Graceful shutdown on SIGTERM so rollouts don't drop requests.
 - **infra/bootstrap/**: one-time Terraform; local state on the first apply, then moved into the bucket it creates. Creates the S3 state bucket, the GitHub OIDC provider, the CI role scoped to this repo's `main` branch, the ECR repository (immutable tags, scan on push), the two EKS roles, and `github-infra`, which trusts only the GitHub `infra` environment and has no IAM write access.
-- **infra/cluster/**: Terraform with S3 state. VPC, EKS, one managed node group, and Helm releases for ArgoCD, Kyverno and Argo Rollouts. Destroyed after every work session.
+- **infra/cluster/**: Terraform with S3 state. VPC with two public subnets, EKS 1.37 and one managed node group. Its IAM roles live in bootstrap, so the workflow that applies it needs no IAM write. ArgoCD, Kyverno and Argo Rollouts come in M6. Destroyed after every work session.
 - **deploy/**: plain Kubernetes YAML with kustomize. ArgoCD Application, the Rollout, Service, AnalysisTemplate and the Kyverno policy. The image is pinned by digest, never by tag.
 - **.github/workflows/**: `ci.yml` (gate on every push; release on `main`) and `infra.yml` (manual plan, apply or destroy).
 - **scripts/**: `check.sh` (single gate), `slo.sh` (computes the SLIs from the GitHub API).
@@ -34,7 +34,7 @@
 
 ## Boundaries
 - Input validated at: HTTP handlers (method), env parsing at startup (bad `PORT` exits non-zero), Terraform variables (`validation` blocks), the admission controller (signature check).
-- AWS trust boundary: the OIDC role trusts only `repo:IV-cmd@205411834/cloud-delivery-supply-chain-aws@1519768394:ref:refs/heads/main` (GitHub's id-based subject).
+- AWS trust boundary: `github-ci` trusts only `repo:IV-cmd@205411834/cloud-delivery-supply-chain-aws@1519768394:ref:refs/heads/main` (GitHub's id-based subject). `github-infra` trusts only `...:environment:infra`; the `infra` environment is limited to the `main` branch in GitHub settings.
 
 ## Resources (rough, while the cluster is up)
 | Part | Compute | Network | Cost/day |
@@ -53,7 +53,8 @@ Components talk through the Kubernetes API (sync) and Git/ECR polling (ArgoCD pu
 | Cosign keyless (GitHub OIDC → Fulcio) | key pair in Secrets | No private key to leak or rotate; the identity is the workflow. |
 | ECR | GHCR | Project is about AWS; ECR keeps pulls in-region. Cost: Kyverno needs ECR read credentials. |
 | Argo Rollouts canary + web analysis | ArgoCD alone | ArgoCD syncs; it doesn't judge health or roll back on its own. |
-| Community Terraform modules (vpc, eks) | hand-written resources | 200-line milestones; modules are well-reviewed. |
+| Hand-written VPC and EKS resources | community vpc/eks modules | Seven resources fit a 200-line milestone; the modules add dozens of resources and IAM that `github-infra` would then need to manage. |
+| EKS roles and the node group service-linked role in bootstrap | created by the cluster stack | The CI role keeps no IAM write, so a leaked token can't mint an admin role. |
 
 ## Risks
 1. Kyverno must read signatures from private ECR. Plan: Pod Identity for the Kyverno admission controller with ECR read-only. If that fails, the admission check fails closed (good) but blocks every deploy.

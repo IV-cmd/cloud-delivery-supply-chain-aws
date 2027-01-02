@@ -1,0 +1,15 @@
+# Core components
+
+The parts where a bug costs the most. Everything else is covered by the gate.
+
+**github-infra trust and policy** (`infra/bootstrap/main.tf`). The role `infra.yml` assumes to build and destroy the cluster. Depends on the GitHub OIDC provider and on jobs running in the `infra` environment. The cluster stack depends on it for every call. What can go wrong: too wide and a leaked workflow token owns the account, too narrow and apply fails halfway through (it did, three times: EKS checks the node role and the node group service-linked role with the caller's own `iam:GetRole` and `iam:ListAttachedRolePolicies`). It has no IAM write, so it can pass the two `eks-*` roles but never create one.
+
+**github-ci trust** (`infra/bootstrap/main.tf`). The role every push to `main` gets. Only allowed to push to one ECR repository. Depends on GitHub's id-based OIDC subject, which breaks silently if the repo is renamed or transferred (AccessDenied, visible only in CloudTrail).
+
+**State bucket** (`infra/bootstrap/main.tf`). Holds the Terraform state for both stacks, versioned, with S3's native lock file. Everything else depends on it. What can go wrong: a run killed mid-apply leaves a lock (`terraform force-unlock`), and deleting the bucket orphans every resource, so it has `prevent_destroy`.
+
+**Cluster stack** (`infra/cluster/main.tf`). VPC, two public subnets, internet gateway, EKS and one node group. Depends on the roles above and on the state bucket. M4–M7 depend on it to run anything. What can go wrong: destroy order (the node group must go before the route and gateway, so it `depends_on` the route), free-tier instance limits, and cost if left running.
+
+**The gate** (`scripts/check.sh`). The one command CI and local runs share: gofmt, vet, race tests, terraform fmt and validate. Every merge depends on it. What can go wrong: a check that passes locally but not in CI because of local state; it runs `init -backend=false` so it needs no credentials.
+
+**The app** (`app/main.go`). `/healthz`, `/version`, JSON request logs, graceful shutdown on SIGTERM. Later rollouts depend on `/healthz` being honest and on shutdown not dropping requests.

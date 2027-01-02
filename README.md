@@ -4,7 +4,7 @@ A small Go service and the pipeline that ships it to AWS EKS: Terraform, GitHub 
 
 ## Bootstrap (once per AWS account)
 
-`infra/bootstrap` creates the state bucket, ECR repo, GitHub OIDC role and a budget alert.
+`infra/bootstrap` creates the state bucket, ECR repo, the two GitHub OIDC roles, the EKS roles and a budget alert.
 The bucket it stores state in doesn't exist yet on the first run, so apply with local state, then move it:
 
 ```bash
@@ -14,3 +14,11 @@ terraform init && terraform apply -var budget_email=you@example.com
 bucket=$(terraform output -raw state_bucket)
 rm backend_override.tf && terraform init -migrate-state -backend-config=bucket=$bucket && rm terraform.tfstate*
 ```
+
+If the account already has `AWSServiceRoleForAmazonEKSNodegroup` (any earlier EKS node group creates it), import it before the first apply:
+`terraform import aws_iam_service_linked_role.nodegroup arn:aws:iam::<account>:role/aws-service-role/eks-nodegroup.amazonaws.com/AWSServiceRoleForAmazonEKSNodegroup`
+
+## Cluster
+
+Run the `infra` workflow by hand (Actions → infra → Run workflow) with `plan`, `apply` or `destroy`.
+Apply ends with a check that both nodes are `Ready`. Destroy the cluster before ever destroying bootstrap: the node group role can't be deleted while a node group uses it.

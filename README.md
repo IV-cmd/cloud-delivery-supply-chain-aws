@@ -21,4 +21,18 @@ If the account already has `AWSServiceRoleForAmazonEKSNodegroup` (any earlier EK
 ## Cluster
 
 Run the `infra` workflow by hand (Actions → infra → Run workflow) with `plan`, `apply` or `destroy`.
-Apply ends with a check that both nodes are `Ready`. Destroy the cluster before ever destroying bootstrap: the node group role can't be deleted while a node group uses it.
+Apply also installs ArgoCD and Kyverno, applies the image policy and then the ArgoCD app, and ends with checks:
+
+- both nodes are `Ready` and the app is `Healthy` in ArgoCD
+- the released digest is admitted to `prod` and an unsigned image is denied (server-side dry runs, nothing is created)
+- `prod` serves the release named by the newest `deploy:` commit
+
+Releases need no manual step: every push to `main` that passes CI commits its digest to `deploy/app/`, and ArgoCD rolls it out within about 3 minutes.
+
+kubectl from your machine, as the role that has an access entry:
+
+```bash
+aws eks update-kubeconfig --name delivery --region eu-north-1
+```
+
+Destroy the cluster before ever destroying bootstrap: the cluster uses roles from bootstrap, and the node group role can't be deleted while a node group uses it.

@@ -134,6 +134,9 @@ resource "aws_iam_role_policy_attachment" "node" {
   policy_arn = "arn:aws:iam::aws:policy/${each.key}"
 }
 
+# Managed node groups need this account-wide role; create it here rather than from CI.
+resource "aws_iam_service_linked_role" "nodegroup" { aws_service_name = "eks-nodegroup.amazonaws.com" }
+
 # infra.yml's role: builds VPCs and EKS, and may only pass the two eks-* roles above.
 resource "aws_iam_role" "infra" {
   name               = "github-infra"

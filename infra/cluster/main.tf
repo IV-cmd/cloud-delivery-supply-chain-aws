@@ -74,7 +74,7 @@ resource "aws_eks_node_group" "main" {
 # kubectl access for my own role; CI keeps admin as the cluster creator.
 resource "aws_eks_access_entry" "human" {
   cluster_name  = aws_eks_cluster.main.name
-  principal_arn = "arn:aws:iam::452630323452:role/AccountFullAccessRole"
+  principal_arn = "arn:aws:iam::452630323452:role/managed/AccountFullAccessRole" # the path is part of the ARN
 }
 
 resource "aws_eks_access_policy_association" "human" {

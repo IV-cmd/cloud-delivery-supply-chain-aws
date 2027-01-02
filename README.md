@@ -168,28 +168,77 @@ Deploy success misses its target, and I've left it that way on purpose: the 4 fa
 
 Past 50 clients, throughput stops growing and only the latency rises: at that point the load generator and the server are fighting over the same 4 cores.
 
-### Other numbers
+## Visual references by milestone
 
-| | |
-|---|---|
-| ECR artifacts | 32 release images and 66 Sigstore bundles (signatures and SBOM attestations) stored next to them |
-| `infra apply` on a running cluster | 0.9 to 4.7 min over 6 successful runs |
-| Terraform | 22 resources and data sources in bootstrap, 14 in the cluster stack |
-| Pinned dependencies | every GitHub Action by commit SHA, and the Go, distroless and Trivy images by digest |
+Pictures from each tool's official docs, each with a note on where this repo does it differently. They're linked, not copied, so each one stays with its source.
 
-## Stack
+### M1–M2: the service, the gate, and AWS login from CI
 
-| Part | Tool | Version |
-|---|---|---|
-| Service | Go, standard library only | 1.27 |
-| Image | distroless `static-debian13:nonroot` | pinned by digest |
-| Infra | Terraform (AWS provider 6, Helm provider 3), S3 state with a lock file | 1.11+ |
-| Cluster | EKS, managed node group, 2 × c7i-flex.large | 1.37 |
-| Scan and SBOM | Trivy, SPDX JSON | pinned by digest |
-| Signing | Cosign keyless (Sigstore) | 3.1.7 |
-| Admission | Kyverno `ImageValidatingPolicy`, 2 replicas, fail closed | 1.20 |
-| GitOps | ArgoCD | 3.6.7 |
-| Progressive delivery | Argo Rollouts | 1.11.0 |
+<img alt="Go net/http client timeouts" src="https://blog.cloudflare.com/_emdash/api/media/file/01KW451114VD7S5MBSQ8QYV9VA.png" width="720">
+
+[Source](https://blog.cloudflare.com/the-complete-guide-to-golang-net-http-timeouts/). This is the client side. The server in `app/main.go` sets the matching `ReadHeaderTimeout`, against slow clients, and `IdleTimeout`, the grey "Idle" block.
+
+<img alt="GitHub Actions OIDC with a cloud provider" src="https://raw.githubusercontent.com/github/docs/main/assets/images/help/actions/oidc-architecture.png" width="720">
+
+[Source](https://github.com/github/docs/blob/main/assets/images/help/actions/oidc-architecture.png). Our cloud provider is AWS STS. CI swaps its OIDC token for the `github-ci` role, which only trusts `main` of this repo, so there are no long-lived keys in GitHub.
+
+### M3: the EKS cluster
+
+<img alt="EKS subnets, public and private" src="https://raw.githubusercontent.com/aws/aws-eks-best-practices/mainline/latest/bpg/images/networking/subnet_image.png" width="720">
+
+[Source](https://github.com/aws/aws-eks-best-practices/blob/mainline/latest/bpg/images/networking/subnet_image.png). The recommended design keeps nodes in private subnets behind NAT. We put them in public subnets to save about $32 a month, so each node has a public IP. Production would go private.
+
+<img alt="Kubernetes components" src="https://raw.githubusercontent.com/kubernetes/website/main/static/images/docs/components-of-kubernetes.png" width="720">
+
+[Source](https://github.com/kubernetes/website/blob/main/static/images/docs/components-of-kubernetes.png). On EKS, AWS runs the whole control plane box and we never see it. We run only the nodes: 2 of them, with kubelet and kube-proxy.
+
+<img alt="EKS authentication flow" src="https://raw.githubusercontent.com/aws/aws-eks-best-practices/mainline/latest/bpg/images/eks-auth-flow.jpg" width="720">
+
+[Source](https://github.com/aws/aws-eks-best-practices/blob/mainline/latest/bpg/images/eks-auth-flow.jpg). We use the top path, the access API (`authentication_mode = "API"`). `github-infra` gets admin as the cluster creator, and a human role gets an access entry. There is no `aws-auth` ConfigMap.
+
+### M4: image build and scan
+
+<img alt="Trivy overview" src="https://raw.githubusercontent.com/aquasecurity/trivy/main/docs/imgs/overview.png" width="720">
+
+[Source](https://github.com/aquasecurity/trivy/blob/main/docs/imgs/overview.png). We use one cell of this: a container image, checked for vulnerabilities. It fails on any CRITICAL or HIGH finding that has a fix. The config and secret scanners are off.
+
+<img alt="Docker GitHub builder architecture" src="https://raw.githubusercontent.com/docker/docs/main/content/manuals/build/ci/github-actions/github-builder-architecture/images/architecture-overview.png" width="720">
+
+[Source](https://github.com/docker/docs/blob/main/content/manuals/build/ci/github-actions/github-builder-architecture/images/architecture-overview.png). This builder adds provenance, an SBOM and a signed cache. We use a plain `docker build` on the runner to keep the job small and easy to read, and add the SBOM and signing ourselves with Trivy and Cosign.
+
+### M5: SBOM and keyless signing
+
+<img alt="Fulcio authentication" src="https://raw.githubusercontent.com/sigstore/docs/main/static/fulcio-2-authentication.png" width="720">
+
+[Source](https://github.com/sigstore/docs/blob/main/static/fulcio-2-authentication.png). Our issuer isn't an email provider. It's `token.actions.githubusercontent.com`, and the subject is the workflow (`ci.yml` on `main`), not a person. The same OIDC token that logs in to AWS also gets the signing certificate.
+
+<img alt="Rekor transparency log inclusion" src="https://raw.githubusercontent.com/sigstore/docs/main/static/fulcio-6-transparency-log-inclusion.png" width="720">
+
+[Source](https://github.com/sigstore/docs/blob/main/static/fulcio-6-transparency-log-inclusion.png). The flow is the same here. The signature and the SBOM attestation each get a public Rekor entry, so every release leaves 2 records.
+
+### M6: admission control and GitOps
+
+<img alt="Kubernetes admission phases" src="https://raw.githubusercontent.com/kyverno/website/main/src/content/docs/docs/guides/assets/kubernetes-admission-controllers.png" width="720">
+
+[Source](https://github.com/kyverno/website/blob/main/src/content/docs/docs/guides/assets/kubernetes-admission-controllers.png). Our deny happens in the last box, validating admission. `--dry-run=server` runs every box except "Persisted to etcd", which is why the smoke test can check admission without creating anything.
+
+<img alt="ArgoCD architecture" src="https://raw.githubusercontent.com/argoproj/argo-cd/master/docs/assets/argocd_architecture.png" width="720">
+
+[Source](https://github.com/argoproj/argo-cd/blob/master/docs/assets/argocd_architecture.png). One cluster here, not dev, staging and several regions. There is no webhook from Git: ArgoCD polls about every 3 minutes. The "PR merge" box is our CI deploy commit.
+
+### M7: canary releases
+
+<img alt="Argo Rollouts canary" src="https://raw.githubusercontent.com/argoproj/argo-rollouts/v1.11.0/docs/concepts-assets/canary-deployments.png" width="720">
+
+[Source](https://github.com/argoproj/argo-rollouts/blob/v1.11.0/docs/concepts.md). We have no traffic router, so the 50% weight is a pod count: 1 canary pod beside 2 stable ones. Users only ever reach the stable Service, and the analysis judges the canary.
+
+<img alt="Argo Rollouts architecture" src="https://raw.githubusercontent.com/argoproj/argo-rollouts/v1.11.0/docs/architecture-assets/argo-rollout-architecture.png" width="720">
+
+[Source](https://github.com/argoproj/argo-rollouts/blob/v1.11.0/docs/architecture.md). There's no ingress or service mesh box here, and the metric provider is a web call to `/healthz`, not Prometheus.
+
+<img alt="Argo Rollouts blue-green" src="https://raw.githubusercontent.com/argoproj/argo-rollouts/v1.11.0/docs/concepts-assets/blue-green-deployments.png" width="720">
+
+[Source](https://github.com/argoproj/argo-rollouts/blob/v1.11.0/docs/concepts.md). The strategy we didn't pick. Blue-green needs a full second set of pods, which on two small nodes doubles the cost.
 
 ## Repo layout
 
@@ -202,22 +251,6 @@ deploy/app/           what ArgoCD syncs: Rollout, Services, AnalysisTemplate
 scripts/              check.sh (the gate), scan.sh, slo.sh, rollback_drill.sh
 .github/workflows/    ci.yml (every push), infra.yml (by hand)
 ```
-
-## Bootstrap (once per AWS account)
-
-`infra/bootstrap` creates the state bucket, ECR repo, the two GitHub OIDC roles, the EKS roles and a budget alert.
-The bucket it stores state in doesn't exist yet on the first run, so apply with local state, then move it:
-
-```bash
-cd infra/bootstrap
-printf 'terraform {\n  backend "local" {}\n}\n' > backend_override.tf   # gitignored
-terraform init && terraform apply -var budget_email=you@example.com
-bucket=$(terraform output -raw state_bucket)
-rm backend_override.tf && terraform init -migrate-state -backend-config=bucket=$bucket && rm terraform.tfstate*
-```
-
-If the account already has `AWSServiceRoleForAmazonEKSNodegroup` (any earlier EKS node group creates it), import it before the first apply:
-`terraform import aws_iam_service_linked_role.nodegroup arn:aws:iam::<account>:role/aws-service-role/eks-nodegroup.amazonaws.com/AWSServiceRoleForAmazonEKSNodegroup`
 
 ## Cluster
 
@@ -237,10 +270,3 @@ aws eks update-kubeconfig --name delivery --region eu-north-1
 ```
 
 Destroy the cluster before ever destroying bootstrap: the cluster uses roles from bootstrap, and the node group role can't be deleted while a node group uses it.
-
-## What it doesn't do (yet)
-
-- No request metrics: the canary is judged on `/healthz` only, not on latency or error rate, and nothing pages anyone when an SLI drifts.
-- One environment (`prod`). There is no staging cluster and no promotion between environments.
-- Public subnets instead of private subnets with NAT: a cost choice that a real company would likely make the other way.
-- The load test above is local. I haven't load-tested the cluster yet.

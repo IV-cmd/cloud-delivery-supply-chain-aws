@@ -70,3 +70,4 @@ Components talk through the Kubernetes API (sync) and Git/ECR polling (ArgoCD pu
 2. Free plan limits: an unsupported instance type or service quota stops `apply`. Checked: c7i-flex.large is free-tier eligible in eu-north-1.
 3. Cost if the cluster is left running. Mitigation: destroy at end of every session; budget alert in bootstrap.
 4. Signatures and attestations are untagged in ECR. A lifecycle rule that expires untagged images would delete them, and Kyverno would then reject every deploy. No such rule exists; a future one must keep sigstore bundles.
+5. Re-running a release from before the older-release guard in `ci.yml` would write its old digest and roll `prod` back; GitHub re-runs use the workflow of the commit they ran on. Only re-run the latest release from before that fix.

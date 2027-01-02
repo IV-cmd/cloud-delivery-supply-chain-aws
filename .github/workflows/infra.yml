@@ -1,4 +1,5 @@
 name: infra
+run-name: infra ${{ inputs.action }} # lets scripts/slo.sh count applies
 on:
   workflow_dispatch: # manual only, so a commit can't quietly bring the cluster back
     inputs:
@@ -39,7 +40,7 @@ jobs:
           kubectl wait imagevalidatingpolicy/verify-images --for=jsonpath='{.status.conditionStatus.conditions[?(@.type=="WebhookConfigured")].status}'=True --timeout=1m
           kubectl apply -f deploy/argocd.yaml
           kubectl -n argocd wait application/delivery --for=jsonpath='{.status.health.status}'=Healthy --timeout=5m
-          signed=$(grep -oE '[^ ]+delivery-app@sha256:[0-9a-f]+' deploy/app/deployment.yaml)
+          signed=$(grep -oE '[^ ]+delivery-app@sha256:[0-9a-f]+' deploy/app/rollout.yaml)
           kubectl -n prod run signed-check --image="$signed" --dry-run=server # the released digest is admitted
           if kubectl -n prod run unsigned-check --dry-run=server \
             --image=452630323452.dkr.ecr.eu-north-1.amazonaws.com/delivery-app@sha256:7c7b7c3ac8156fa9d4f7357db984749be6b332a5d17ead3b38023953a0ced0a5; then

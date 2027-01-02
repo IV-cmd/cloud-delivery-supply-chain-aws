@@ -1,0 +1,16 @@
+# The canary passes after three good /healthz answers 10 s apart; two errors in a row (a 500 or no answer) abort it.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: healthz
+spec:
+  metrics:
+    - name: healthz
+      interval: 10s
+      count: 3
+      consecutiveErrorLimit: 2
+      successCondition: result == "ok"
+      provider:
+        web:
+          url: http://delivery-app-canary.prod.svc/healthz
+          timeoutSeconds: 5

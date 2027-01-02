@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Rollback drill: pushes a release whose /healthz fails, times how long until the canary is aborted
+# (from the push, so ArgoCD's poll counts), checks stable still answers, then reverts.
+# Run on a clean main with kubectl access to the cluster.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+f=deploy/app/rollout.yaml
+get() { kubectl -n prod get rollout delivery-app -o jsonpath="$1"; }
+get '{.metadata.name}' >/dev/null # fails until Argo Rollouts runs the app
+git pull -q --rebase
+sed -i 's|^          ports:|          env: [{ name: FAIL_HEALTH, value: "1" }]\n          ports:|' "$f"
+git commit -qm "drill: release with a failing /healthz" -- "$f"
+git push -q origin HEAD:main
+start=$(date +%s)
+until [ "$(get '{.status.abort}')" = true ]; do
+  if [ $(( $(date +%s) - start )) -gt 600 ]; then echo "no abort within 10 minutes" >&2; exit 1; fi
+  sleep 5
+done
+took=$(( $(date +%s) - start ))
+kubectl get --raw /api/v1/namespaces/prod/services/delivery-app:80/proxy/healthz # stable still serves
+git revert --no-commit HEAD
+git commit -qm "drill: back to healthy, canary aborted after ${took}s"
+git push -q origin HEAD:main
+echo "aborted after ${took}s"

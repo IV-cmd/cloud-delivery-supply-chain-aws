@@ -1,5 +1,8 @@
 name: ci
-on: [push, pull_request]
+on:
+  push:
+    paths-ignore: ["deploy/**"] # config-only pushes roll out through ArgoCD; no new image
+  pull_request:
 permissions:
   contents: read
 env:
@@ -81,8 +84,8 @@ jobs:
           git fetch -q origin main # start from main: an earlier release may have moved it
           git checkout -q FETCH_HEAD
           git log --format=%s "$GITHUB_SHA..FETCH_HEAD" | grep -qv '^deploy: ' && exit 0 # a re-run of an older release must not roll prod back
-          sed -i "s|image: .*delivery-app@sha256:.*|image: $REF|" deploy/app/deployment.yaml
-          grep -q "$REF" deploy/app/deployment.yaml # fail loudly if the pattern stops matching
+          sed -i "s|image: .*delivery-app@sha256:.*|image: $REF|" deploy/app/rollout.yaml
+          grep -q "$REF" deploy/app/rollout.yaml # fail loudly if the pattern stops matching
           git diff --quiet && exit 0 # a re-run of the same release changes nothing
           git -c user.name="$(git log -1 --format=%an $GITHUB_SHA)" -c user.email="$(git log -1 --format=%ae $GITHUB_SHA)" \
             commit -qam "deploy: ${GITHUB_SHA::7}"

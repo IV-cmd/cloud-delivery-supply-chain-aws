@@ -128,3 +128,13 @@ resource "helm_release" "kyverno" {
   create_namespace = true
   depends_on       = [aws_eks_addon.pod_identity, aws_eks_pod_identity_association.kyverno]
 }
+
+resource "helm_release" "rollouts" {
+  name             = "argo-rollouts"
+  repository       = "oci://ghcr.io/argoproj/argo-helm"
+  chart            = "argo-rollouts"
+  version          = "2.44.3"
+  namespace        = "argo-rollouts"
+  create_namespace = true
+  depends_on       = [aws_eks_node_group.main]
+}

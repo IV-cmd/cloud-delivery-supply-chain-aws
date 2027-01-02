@@ -5,3 +5,13 @@ metadata:
 spec:
   selector: { app: delivery-app }
   ports: [{ port: 80, targetPort: 8080 }]
+---
+# Rollouts points this at the canary pods; not-ready pods stay listed so analysis sees their 500s.
+apiVersion: v1
+kind: Service
+metadata:
+  name: delivery-app-canary
+spec:
+  selector: { app: delivery-app }
+  publishNotReadyAddresses: true
+  ports: [{ port: 80, targetPort: 8080 }]

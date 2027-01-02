@@ -1,9 +1,17 @@
-apiVersion: apps/v1
-kind: Deployment
+# Canary: one new pod beside the stable ones, judged by the healthz analysis before it takes over.
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
 metadata:
   name: delivery-app
 spec:
   replicas: 2
+  strategy:
+    canary:
+      canaryService: delivery-app-canary
+      stableService: delivery-app # users only ever reach stable pods
+      steps:
+        - setWeight: 50
+        - analysis: { templates: [{ templateName: healthz }] }
   selector:
     matchLabels: { app: delivery-app }
   template:

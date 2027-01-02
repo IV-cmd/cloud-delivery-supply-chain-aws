@@ -15,4 +15,5 @@ spec:
     namespace: prod
   syncPolicy:
     automated: { prune: true, selfHeal: true }
-    syncOptions: [CreateNamespace=true]
+    syncOptions: [CreateNamespace=true, PruneLast=true] # old workloads go only after new ones are healthy
+    retry: { limit: 5, backoff: { duration: 30s, maxDuration: 3m } } # e.g. a CRD that arrives after the manifest

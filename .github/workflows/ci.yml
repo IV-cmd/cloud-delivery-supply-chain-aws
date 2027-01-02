@@ -23,8 +23,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      contents: read
+      contents: write # the deploy step pushes the new digest
       id-token: write # lets the job ask GitHub for an OIDC token
+    concurrency: release # one release at a time, so deploy/ never goes back to an older digest
     env:
       IMAGE: 452630323452.dkr.ecr.eu-north-1.amazonaws.com/delivery-app:${{ github.sha }}
       RELEASE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -34,6 +35,8 @@ jobs:
         --certificate-identity https://github.com/${{ github.repository }}/.github/workflows/ci.yml@refs/heads/main
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the deploy step rebases onto main if it moved
       - run: docker build --build-arg VERSION="$GITHUB_SHA" -t "$IMAGE" .
       - name: smoke test
         run: |
@@ -74,3 +77,11 @@ jobs:
       - name: verify SBOM attestation
         if: env.RELEASE == 'true'
         run: cosign verify-attestation --type spdxjson $IDENTITY "$REF" >/dev/null
+      - name: deploy # runs only after both verify steps, so Git never names an unverified digest
+        if: env.RELEASE == 'true'
+        run: |
+          sed -i "s|image: .*delivery-app@sha256:.*|image: $REF|" deploy/app/deployment.yaml
+          git diff --quiet && exit 0 # a re-run of the same release changes nothing
+          git -c user.name="$(git log -1 --format=%an)" -c user.email="$(git log -1 --format=%ae)" \
+            commit -qam "deploy: ${GITHUB_SHA::7}"
+          git pull -q --rebase && git push -q

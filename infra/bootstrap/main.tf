@@ -57,8 +57,9 @@ resource "aws_iam_openid_connect_provider" "github" {
   client_id_list = ["sts.amazonaws.com"]
 }
 
-# Only workflows running on main of this one repo can get credentials.
+# ci: jobs on main of this repo. infra: only jobs that run in the GitHub "infra" environment.
 data "aws_iam_policy_document" "trust" {
+  for_each = { ci = "ref:refs/heads/main", infra = "environment:infra" }
   statement {
     actions = ["sts:AssumeRoleWithWebIdentity"]
     principals {
@@ -73,14 +74,14 @@ data "aws_iam_policy_document" "trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repo}:ref:refs/heads/main"]
+      values   = ["repo:${var.github_repo}:${each.value}"]
     }
   }
 }
 
 resource "aws_iam_role" "ci" {
   name               = "github-ci"
-  assume_role_policy = data.aws_iam_policy_document.trust.json
+  assume_role_policy = data.aws_iam_policy_document.trust["ci"].json
 }
 
 data "aws_iam_policy_document" "push" {
@@ -98,6 +99,83 @@ data "aws_iam_policy_document" "push" {
 resource "aws_iam_role_policy" "push" {
   role   = aws_iam_role.ci.id
   policy = data.aws_iam_policy_document.push.json
+}
+
+# EKS roles live here, not in the cluster stack, so github-infra needs no IAM write access at all.
+data "aws_iam_policy_document" "assume" {
+  for_each = { cluster = "eks.amazonaws.com", node = "ec2.amazonaws.com" }
+  statement {
+    actions = ["sts:AssumeRole", "sts:TagSession"]
+    principals {
+      type        = "Service"
+      identifiers = [each.value]
+    }
+  }
+}
+
+resource "aws_iam_role" "cluster" {
+  name               = "eks-delivery-cluster"
+  assume_role_policy = data.aws_iam_policy_document.assume["cluster"].json
+}
+
+resource "aws_iam_role_policy_attachment" "cluster" {
+  role       = aws_iam_role.cluster.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonEKSClusterPolicy"
+}
+
+resource "aws_iam_role" "node" {
+  name               = "eks-delivery-node"
+  assume_role_policy = data.aws_iam_policy_document.assume["node"].json
+}
+
+resource "aws_iam_role_policy_attachment" "node" {
+  for_each   = toset(["AmazonEKSWorkerNodePolicy", "AmazonEKS_CNI_Policy", "AmazonEC2ContainerRegistryReadOnly"])
+  role       = aws_iam_role.node.name
+  policy_arn = "arn:aws:iam::aws:policy/${each.key}"
+}
+
+# infra.yml's role: builds VPCs and EKS, and may only pass the two eks-* roles above.
+resource "aws_iam_role" "infra" {
+  name               = "github-infra"
+  assume_role_policy = data.aws_iam_policy_document.trust["infra"].json
+}
+
+data "aws_iam_policy_document" "infra" {
+  statement {
+    actions   = ["ec2:*", "eks:*"]
+    resources = ["*"]
+  }
+  statement {
+    actions   = ["iam:GetRole"]
+    resources = ["arn:aws:iam::${data.aws_caller_identity.me.account_id}:role/eks-*"]
+  }
+  statement {
+    actions   = ["iam:PassRole"]
+    resources = ["arn:aws:iam::${data.aws_caller_identity.me.account_id}:role/eks-*"]
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PassedToService"
+      values   = ["eks.amazonaws.com"]
+    }
+  }
+  statement {
+    actions   = ["iam:CreateServiceLinkedRole"]
+    resources = ["*"]
+    condition {
+      test     = "StringEquals"
+      variable = "iam:AWSServiceName"
+      values   = ["eks.amazonaws.com", "eks-nodegroup.amazonaws.com", "autoscaling.amazonaws.com"]
+    }
+  }
+  statement {
+    actions   = ["s3:ListBucket", "s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+    resources = [aws_s3_bucket.state.arn, "${aws_s3_bucket.state.arn}/cluster.tfstate*"]
+  }
+}
+
+resource "aws_iam_role_policy" "infra" {
+  role   = aws_iam_role.infra.id
+  policy = data.aws_iam_policy_document.infra.json
 }
 
 # Credits hide real spend, so the budget ignores them.
@@ -122,4 +200,5 @@ resource "aws_budgets_budget" "monthly" {
 
 output "state_bucket" { value = aws_s3_bucket.state.bucket }
 output "ci_role_arn" { value = aws_iam_role.ci.arn }
+output "infra_role_arn" { value = aws_iam_role.infra.arn }
 output "ecr_repository_url" { value = aws_ecr_repository.app.repository_url }

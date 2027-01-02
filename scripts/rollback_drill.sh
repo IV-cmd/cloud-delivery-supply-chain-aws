@@ -11,6 +11,8 @@ git pull -q --rebase
 sed -i 's|^          ports:|          env: [{ name: FAIL_HEALTH, value: "1" }]\n          ports:|' "$f"
 git commit -qm "drill: release with a failing /healthz" -- "$f"
 git push -q origin HEAD:main
+undo() { git pull -q --rebase && git revert --no-edit HEAD >/dev/null && git push -q origin HEAD:main; }
+trap undo EXIT # prod must end healthy whether the drill passes or fails
 start=$(date +%s)
 until [ "$(get '{.status.abort}')" = true ]; do
   if [ $(( $(date +%s) - start )) -gt 600 ]; then echo "no abort within 10 minutes" >&2; exit 1; fi
@@ -18,7 +20,4 @@ until [ "$(get '{.status.abort}')" = true ]; do
 done
 took=$(( $(date +%s) - start ))
 kubectl get --raw /api/v1/namespaces/prod/services/delivery-app:80/proxy/healthz # stable still serves
-git revert --no-commit HEAD
-git commit -qm "drill: back to healthy, canary aborted after ${took}s"
-git push -q origin HEAD:main
-echo "aborted after ${took}s"
+echo " aborted after ${took}s"

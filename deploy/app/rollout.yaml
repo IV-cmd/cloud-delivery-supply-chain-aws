@@ -5,6 +5,8 @@ metadata:
   name: delivery-app
 spec:
   replicas: 2
+  progressDeadlineSeconds: 60 # a canary that is not Ready by then never reaches its analysis step
+  progressDeadlineAbort: true # so abort it instead of waiting
   strategy:
     canary:
       canaryService: delivery-app-canary

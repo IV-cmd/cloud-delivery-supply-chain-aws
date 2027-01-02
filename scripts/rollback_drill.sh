@@ -12,7 +12,11 @@ sed -i 's|^          ports:|          env: [{ name: FAIL_HEALTH, value: "1" }]\n
 git commit -qm "drill: release with a failing /healthz" -- "$f"
 git push -q origin HEAD:main
 drill=$(git rev-parse HEAD)
-undo() { git pull -q --rebase && git revert --no-edit "$drill" >/dev/null && git push -q origin HEAD:main; } # CI may have committed on top
+undo() { # one command per line: set -e stops a failed revert loudly instead of skipping it
+  git pull -q --rebase # CI may have committed on top
+  git revert --no-edit "$drill" >/dev/null
+  git push -q origin HEAD:main
+}
 trap undo EXIT # prod must end healthy whether the drill passes or fails
 start=$(date +%s)
 until [ "$(get '{.status.abort}')" = true ]; do

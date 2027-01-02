@@ -51,7 +51,8 @@ jobs:
           aws ecr get-login-password | docker login -u AWS --password-stdin "${IMAGE%%/*}"
           # tags are immutable: a re-run keeps the first run's image, and scans and attests that one, not its own rebuild
           if aws ecr describe-images --repository-name delivery-app --image-ids imageTag="$GITHUB_SHA" >/dev/null 2>&1; then
-            docker pull -q "$IMAGE" && ./scripts/scan.sh "$IMAGE"
+            docker pull -q "$IMAGE"
+            ./scripts/scan.sh "$IMAGE"
           else
             docker push -q "$IMAGE"
           fi

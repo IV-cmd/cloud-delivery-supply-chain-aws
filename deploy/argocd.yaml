@@ -16,3 +16,4 @@ spec:
   syncPolicy:
     automated: { prune: true, selfHeal: true }
     syncOptions: [CreateNamespace=true]
+    retry: { limit: 5, backoff: { duration: 30s, maxDuration: 3m } } # auto-sync never retries a failed commit on its own

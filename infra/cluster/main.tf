@@ -21,6 +21,8 @@ provider "aws" {
 locals {
   name = "delivery"
   azs  = ["eu-north-1a", "eu-north-1b"] # EKS needs subnets in at least two zones
+  # set on the chart and on the Pod Identity mapping, so a chart default can't drift from the mapping
+  kyverno_sa = "kyverno-admission-controller"
 }
 
 resource "aws_vpc" "main" {
@@ -114,16 +116,19 @@ resource "aws_eks_addon" "pod_identity" {
 resource "aws_eks_pod_identity_association" "kyverno" {
   cluster_name    = aws_eks_cluster.main.name
   namespace       = "kyverno"
-  service_account = "kyverno-admission-controller"
+  service_account = local.kyverno_sa
   role_arn        = "arn:aws:iam::452630323452:role/eks-delivery-kyverno"
 }
 
 resource "helm_release" "kyverno" {
-  name             = "kyverno"
-  repository       = "oci://ghcr.io/kyverno/charts"
-  chart            = "kyverno"
-  version          = "3.10.0"
-  set              = [{ name = "admissionController.replicas", value = "2" }] # failurePolicy Fail: one pod down must not block prod
+  name       = "kyverno"
+  repository = "oci://ghcr.io/kyverno/charts"
+  chart      = "kyverno"
+  version    = "3.10.0"
+  set = [
+    { name = "admissionController.replicas", value = "2" }, # failurePolicy Fail: one pod down must not block prod
+    { name = "admissionController.rbac.serviceAccount.name", value = local.kyverno_sa },
+  ]
   namespace        = "kyverno"
   create_namespace = true
   depends_on       = [aws_eks_addon.pod_identity, aws_eks_pod_identity_association.kyverno]

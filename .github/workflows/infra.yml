@@ -33,12 +33,12 @@ jobs:
           aws eks update-kubeconfig --name delivery
           kubectl wait --for=condition=Ready nodes --all --timeout=5m
           kubectl get nodes -o wide
+          kubectl apply -f deploy/verify-images.yaml # before the app, so no prod pod starts unchecked
           kubectl apply -f deploy/argocd.yaml
-          kubectl apply -f deploy/verify-images.yaml
+          kubectl -n argocd wait application/delivery --for=jsonpath='{.status.health.status}'=Healthy --timeout=5m
           signed=$(grep -oE '[^ ]+delivery-app@sha256:[0-9a-f]+' deploy/app/deployment.yaml)
           kubectl -n prod run signed-check --image="$signed" --dry-run=server # the released digest is admitted
           if kubectl -n prod run unsigned-check --dry-run=server \
             --image=452630323452.dkr.ecr.eu-north-1.amazonaws.com/delivery-app@sha256:7c7b7c3ac8156fa9d4f7357db984749be6b332a5d17ead3b38023953a0ced0a5; then
             echo 'unsigned M4 image was admitted'; exit 1 # plain ! is ignored by bash -e
           fi
-          kubectl -n argocd wait application/delivery --for=jsonpath='{.status.health.status}'=Healthy --timeout=5m

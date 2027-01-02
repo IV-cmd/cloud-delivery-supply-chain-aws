@@ -13,7 +13,7 @@ spec:
       - apiGroups: [""]
         apiVersions: [v1]
         operations: [CREATE, UPDATE]
-        resources: [pods]
+        resources: [pods, pods/ephemeralcontainers] # kubectl debug adds containers through the subresource
   matchImageReferences:
     - glob: "*"
   credentials: { providers: [amazon] }
@@ -25,5 +25,5 @@ spec:
             - issuer: https://token.actions.githubusercontent.com
               subject: https://github.com/IV-cmd/cloud-delivery-supply-chain-aws/.github/workflows/ci.yml@refs/heads/main
   validations:
-    - expression: (images.?containers.orValue([]) + images.?initContainers.orValue([])).all(i, verifyImageSignatures(i, [attestors.ci]) > 0)
+    - expression: (images.?containers.orValue([]) + images.?initContainers.orValue([]) + images.?ephemeralContainers.orValue([])).all(i, verifyImageSignatures(i, [attestors.ci]) > 0)
       message: prod images must be signed by ci.yml on main

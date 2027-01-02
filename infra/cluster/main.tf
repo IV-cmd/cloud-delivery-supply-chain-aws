@@ -123,6 +123,7 @@ resource "helm_release" "kyverno" {
   repository       = "oci://ghcr.io/kyverno/charts"
   chart            = "kyverno"
   version          = "3.10.0"
+  set              = [{ name = "admissionController.replicas", value = "2" }] # failurePolicy Fail: one pod down must not block prod
   namespace        = "kyverno"
   create_namespace = true
   depends_on       = [aws_eks_addon.pod_identity, aws_eks_pod_identity_association.kyverno]

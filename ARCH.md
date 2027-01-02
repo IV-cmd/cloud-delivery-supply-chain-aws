@@ -55,6 +55,8 @@ Components talk through the Kubernetes API (sync) and Git/ECR polling (ArgoCD pu
 | Trivy from its image pinned by digest (`scripts/scan.sh`) | `aquasecurity/trivy-action` | The action's tags were force-pushed to malicious commits in 2026; a digest can't move, and the same command runs locally and in CI. |
 | Scan every push, push only from `main` | scan only on `main` | A bad base image fails on the branch, before it reaches `main`; PR runs never get AWS credentials. |
 | Re-run skips the push if the commit's tag exists | overwrite, or mutable tags | Tags are immutable, so the first scanned image stays; a re-run can't replace what might already be signed or deployed. |
+| SBOM from the same pinned Trivy image (SPDX) | Syft, BuildKit `--sbom` | No new tool to pin and trust; works offline because it doesn't need the vulnerability DB. |
+| Cosign v3, signatures as OCI referrers | v2 `sha256-<digest>.sig` tags | ECR tags are immutable, so tag-based signatures would block re-signing; referrers are untagged and attach to the digest. |
 | Argo Rollouts canary + web analysis | ArgoCD alone | ArgoCD syncs; it doesn't judge health or roll back on its own. |
 | Hand-written VPC and EKS resources | community vpc/eks modules | Seven resources fit a 200-line milestone; the modules add dozens of resources and IAM that `github-infra` would then need to manage. |
 | EKS roles and the node group service-linked role in bootstrap | created by the cluster stack | The CI role keeps no IAM write, so a leaked token can't mint an admin role. |
@@ -63,3 +65,4 @@ Components talk through the Kubernetes API (sync) and Git/ECR polling (ArgoCD pu
 1. Kyverno must read signatures from private ECR. Plan: Pod Identity for the Kyverno admission controller with ECR read-only. If that fails, the admission check fails closed (good) but blocks every deploy.
 2. Free plan limits: an unsupported instance type or service quota stops `apply`. Checked: c7i-flex.large is free-tier eligible in eu-north-1.
 3. Cost if the cluster is left running. Mitigation: destroy at end of every session; budget alert in bootstrap.
+4. Signatures and attestations are untagged in ECR. A lifecycle rule that expires untagged images would delete them, and Kyverno would then reject every deploy. No such rule exists; a future one must keep sigstore bundles.

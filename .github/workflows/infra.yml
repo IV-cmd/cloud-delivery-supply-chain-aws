@@ -33,4 +33,5 @@ jobs:
           aws eks update-kubeconfig --name delivery
           kubectl wait --for=condition=Ready nodes --all --timeout=5m
           kubectl get nodes -o wide
+          kubectl apply -f deploy/argocd.yaml
           kubectl -n argocd wait application/delivery --for=jsonpath='{.status.health.status}'=Healthy --timeout=5m

@@ -1,0 +1,18 @@
+# ArgoCD keeps the prod namespace equal to deploy/app on main.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: delivery
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/IV-cmd/cloud-delivery-supply-chain-aws
+    targetRevision: main
+    path: deploy/app
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: prod
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true]

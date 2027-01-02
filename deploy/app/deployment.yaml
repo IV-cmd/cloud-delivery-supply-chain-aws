@@ -1,0 +1,31 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: delivery-app
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: delivery-app }
+  template:
+    metadata:
+      labels: { app: delivery-app }
+    spec:
+      containers:
+        - name: app
+          image: 452630323452.dkr.ecr.eu-north-1.amazonaws.com/delivery-app@sha256:eb97babfbbe38b8fb269774a0e2689bcb3bca5ede700a99b5130a30ce2520cb7
+          ports: [{ containerPort: 8080 }]
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+          lifecycle:
+            preStop:
+              sleep: { seconds: 5 } # endpoints drop the pod before the app stops accepting
+          resources:
+            requests: { cpu: 50m, memory: 32Mi }
+            limits: { memory: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }

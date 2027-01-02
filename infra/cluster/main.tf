@@ -1,7 +1,10 @@
 # EKS cluster on public subnets with no NAT gateway (saves ~$32/month), two free-tier nodes.
 terraform {
   required_version = ">= 1.11"
-  required_providers { aws = { source = "hashicorp/aws", version = "~> 6.0" } }
+  required_providers {
+    aws  = { source = "hashicorp/aws", version = "~> 6.0" }
+    helm = { source = "hashicorp/helm", version = "~> 3.0" }
+  }
   backend "s3" {
     bucket       = "tfstate-452630323452-eu-north-1"
     key          = "cluster.tfstate"
@@ -66,4 +69,37 @@ resource "aws_eks_node_group" "main" {
     max_size     = 2
   }
   depends_on = [aws_route.internet] # on destroy, nodes go before the route and gateway
+}
+
+# kubectl access for my own role; CI keeps admin as the cluster creator.
+resource "aws_eks_access_entry" "human" {
+  cluster_name  = aws_eks_cluster.main.name
+  principal_arn = "arn:aws:iam::452630323452:role/AccountFullAccessRole"
+}
+
+resource "aws_eks_access_policy_association" "human" {
+  cluster_name  = aws_eks_cluster.main.name
+  principal_arn = aws_eks_access_entry.human.principal_arn
+  policy_arn    = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
+  access_scope { type = "cluster" }
+}
+
+data "aws_eks_cluster_auth" "main" { name = aws_eks_cluster.main.name }
+
+provider "helm" {
+  kubernetes = {
+    host                   = aws_eks_cluster.main.endpoint
+    cluster_ca_certificate = base64decode(aws_eks_cluster.main.certificate_authority[0].data)
+    token                  = data.aws_eks_cluster_auth.main.token
+  }
+}
+
+resource "helm_release" "argocd" {
+  name             = "argocd"
+  repository       = "oci://ghcr.io/argoproj/argo-helm"
+  chart            = "argo-cd"
+  version          = "10.21.2"
+  namespace        = "argocd"
+  create_namespace = true
+  depends_on       = [aws_eks_node_group.main] # on destroy, uninstall while nodes still run
 }

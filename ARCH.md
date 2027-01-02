@@ -54,7 +54,7 @@ Components talk through the Kubernetes API (sync) and Git/ECR polling (ArgoCD pu
 | ECR | GHCR | Project is about AWS; ECR keeps pulls in-region. Cost: Kyverno needs ECR read credentials. |
 | Trivy from its image pinned by digest (`scripts/scan.sh`) | `aquasecurity/trivy-action` | The action's tags were force-pushed to malicious commits in 2026; a digest can't move, and the same command runs locally and in CI. |
 | Scan every push, push only from `main` | scan only on `main` | A bad base image fails on the branch, before it reaches `main`; PR runs never get AWS credentials. |
-| Re-run skips the push if the commit's tag exists | overwrite, or mutable tags | Tags are immutable, so the first scanned image stays; a re-run can't replace what might already be signed or deployed. |
+| Re-run skips the push if the commit's tag exists, then pulls that image and scans, signs and attests it | overwrite, or mutable tags | Tags are immutable, so the first image stays; builds aren't reproducible, so a re-run's own rebuild must never be what gets signed or described by the SBOM. |
 | SBOM from the same pinned Trivy image (SPDX) | Syft, BuildKit `--sbom` | No new tool to pin and trust; works offline because it doesn't need the vulnerability DB. |
 | Cosign v3, signatures as OCI referrers | v2 `sha256-<digest>.sig` tags | ECR tags are immutable, so tag-based signatures would block re-signing; referrers are untagged and attach to the digest. |
 | Argo Rollouts canary + web analysis | ArgoCD alone | ArgoCD syncs; it doesn't judge health or roll back on its own. |

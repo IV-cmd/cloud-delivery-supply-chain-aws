@@ -67,5 +67,5 @@ jobs:
         if: env.RELEASE == 'true'
         run: cosign verify $IDENTITY "$REF" >/dev/null
       - name: verify SBOM attestation
-        if: ${{ !cancelled() && env.RELEASE == 'true' }}
+        if: env.RELEASE == 'true'
         run: cosign verify-attestation --type spdxjson $IDENTITY "$REF" >/dev/null

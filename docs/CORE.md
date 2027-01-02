@@ -15,3 +15,7 @@ The parts where a bug costs the most. Everything else is covered by the gate.
 **The gate** (`scripts/check.sh`). The one command CI and local runs share: gofmt, vet, race tests, terraform fmt and validate. Every merge depends on it. What can go wrong: a check that passes locally but not in CI because of local state; it runs `init -backend=false` so it needs no credentials.
 
 **The app** (`app/main.go`). `/healthz`, `/version`, JSON request logs, graceful shutdown on SIGTERM. Later rollouts depend on `/healthz` being honest and on shutdown not dropping requests.
+
+**Admission** (`deploy/verify-images.yaml`, Kyverno in `infra/cluster/main.tf`). Every pod image in `prod`, ephemeral containers included, must carry a keyless signature from `ci.yml` on `main`. Kyverno reads it from ECR with a Pod Identity role limited to the `delivery-app` repo. The infra smoke test proves both sides with server-side dry runs: the released digest is admitted, the unsigned M4 image is denied.
+
+**GitOps** (`deploy/argocd.yaml`, `deploy/app/`, the `deploy` step in `ci.yml`). After verify passes, CI writes the new digest into `deploy/app/deployment.yaml` on the latest `main`; ArgoCD syncs `prod` to it within about 3 minutes.

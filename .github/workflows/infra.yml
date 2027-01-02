@@ -1,0 +1,35 @@
+name: infra
+on:
+  workflow_dispatch: # manual only, so a commit can't quietly bring the cluster back
+    inputs:
+      action:
+        type: choice
+        options: [plan, apply, destroy]
+permissions:
+  contents: read
+  id-token: write
+concurrency: infra # never two terraform runs on the same state
+jobs:
+  terraform:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    environment: infra # github-infra trusts only this environment
+    env:
+      ACTION: ${{ inputs.action }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: arn:aws:iam::452630323452:role/github-infra
+          aws-region: eu-north-1
+      - run: terraform -chdir=infra/cluster init -input=false
+      - run: terraform -chdir=infra/cluster "$ACTION" -input=false $([ "$ACTION" = plan ] || echo -auto-approve)
+      - name: smoke test
+        if: env.ACTION == 'apply'
+        run: |
+          aws eks update-kubeconfig --name delivery
+          kubectl wait --for=condition=Ready nodes --all --timeout=5m
+          kubectl get nodes -o wide

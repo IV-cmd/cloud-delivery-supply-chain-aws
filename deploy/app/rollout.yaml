@@ -23,7 +23,6 @@ spec:
       containers:
         - name: app
           image: 452630323452.dkr.ecr.eu-north-1.amazonaws.com/delivery-app@sha256:927d0ad34e7465284adaf2e6b1df743659c775c7fdeab47a9d86b9a314a72ba4
-          env: [{ name: FAIL_HEALTH, value: "1" }]
           ports: [{ containerPort: 8080 }]
           readinessProbe:
             httpGet: { path: /healthz, port: 8080 }

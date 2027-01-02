@@ -18,7 +18,7 @@
 - **infra/bootstrap/**: one-time Terraform; local state on the first apply, then moved into the bucket it creates. Creates the S3 state bucket, the GitHub OIDC provider, the CI role scoped to this repo's `main` branch, the ECR repository (immutable tags, scan on push), the two EKS roles, and `github-infra`, which trusts only the GitHub `infra` environment and has no IAM write access.
 - **infra/cluster/**: Terraform with S3 state. VPC with two public subnets, EKS 1.37 and one managed node group. Its IAM roles live in bootstrap, so the workflow that applies it needs no IAM write. ArgoCD, Kyverno and Argo Rollouts come in M6. Destroyed after every work session.
 - **deploy/**: plain Kubernetes YAML with kustomize. ArgoCD Application, the Rollout, Service, AnalysisTemplate and the Kyverno policy. The image is pinned by digest, never by tag.
-- **.github/workflows/**: `ci.yml` (gate on every push; release on `main`) and `infra.yml` (manual plan, apply or destroy).
+- **.github/workflows/**: `ci.yml` (gate, image build, smoke test and Trivy scan on every push; push to ECR only from `main`) and `infra.yml` (manual plan, apply or destroy).
 - **scripts/**: `check.sh` (single gate), `slo.sh` (computes the SLIs from the GitHub API).
 
 ## Data model / state
@@ -52,6 +52,9 @@ Components talk through the Kubernetes API (sync) and Git/ECR polling (ArgoCD pu
 | Self-installed ArgoCD via Helm | EKS managed Argo CD capability | Extra fee, and installing it ourselves is the part worth learning. |
 | Cosign keyless (GitHub OIDC → Fulcio) | key pair in Secrets | No private key to leak or rotate; the identity is the workflow. |
 | ECR | GHCR | Project is about AWS; ECR keeps pulls in-region. Cost: Kyverno needs ECR read credentials. |
+| Trivy from its image pinned by digest (`scripts/scan.sh`) | `aquasecurity/trivy-action` | The action's tags were force-pushed to malicious commits in 2026; a digest can't move, and the same command runs locally and in CI. |
+| Scan every push, push only from `main` | scan only on `main` | A bad base image fails on the branch, before it reaches `main`; PR runs never get AWS credentials. |
+| Re-run skips the push if the commit's tag exists | overwrite, or mutable tags | Tags are immutable, so the first scanned image stays; a re-run can't replace what might already be signed or deployed. |
 | Argo Rollouts canary + web analysis | ArgoCD alone | ArgoCD syncs; it doesn't judge health or roll back on its own. |
 | Hand-written VPC and EKS resources | community vpc/eks modules | Seven resources fit a 200-line milestone; the modules add dozens of resources and IAM that `github-infra` would then need to manage. |
 | EKS roles and the node group service-linked role in bootstrap | created by the cluster stack | The CI role keeps no IAM write, so a leaked token can't mint an admin role. |

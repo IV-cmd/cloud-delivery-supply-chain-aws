@@ -58,6 +58,11 @@ jobs:
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v3.1.7
+      - name: sign and attest SBOM # keyless: the certificate is issued to this workflow's OIDC identity
+        if: env.RELEASE == 'true'
+        run: |
+          cosign sign --yes "$REF"
+          cosign attest --yes --type spdxjson --predicate sbom.spdx.json "$REF"
       - name: verify signature
         if: env.RELEASE == 'true'
         run: cosign verify $IDENTITY "$REF" >/dev/null
